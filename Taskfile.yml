@@ -1,0 +1,67 @@
+version: "3"
+
+env:
+  PIP: .venv/bin/pip
+  PYTHON: .venv/bin/python3
+
+vars:
+  LANG: en
+  LOCALE: en_US
+  VOICE: lessac
+  QUALITY: high
+  MODEL: "{{ .LOCALE }}-{{ .VOICE }}-{{ .QUALITY }}"
+
+tasks:
+  required-commands:
+    desc: Verify if all commands exist
+    silent: true
+    cmds:
+      - for: ["go", "ffmpeg", "python3"]
+        cmd: |
+          if ! command -v {{ .ITEM }} >/dev/null 2>&1; then
+            echo "❌ Required command not found: {{ .ITEM }}"
+          else
+            echo "✅ Found: {{ .ITEM }}"
+          fi
+
+  setup-python:
+    desc: Set up Python venv in .venv and install dependencies
+    cmds:
+      - python3 -m venv .venv
+      - $PIP install --upgrade pip
+      - $PIP install -r requirements.txt
+    sources:
+      - requirements.txt
+
+  download-model:
+    desc: Download configured model
+    deps:
+      - setup-python
+    cmds:
+      - mkdir -p ./piper_models
+      - >
+        curl -L -z ./piper_models/{{ .MODEL }}.onnx \
+             --etag-save ./piper_models/{{ .MODEL }}.onnx.etag \
+             --etag-compare ./piper_models/{{ .MODEL }}.onnx.etag \
+             -o ./piper_models/{{ .MODEL }}.onnx \
+             https://huggingface.co/rhasspy/piper-voices/resolve/main/{{ .LANG }}/{{ .LOCALE }}/{{ .VOICE }}/{{ .QUALITY }}/{{ .MODEL }}.onnx
+      - >
+        curl -L -z ./piper_models/{{ .MODEL }}.onnx.json \
+             --etag-save ./piper_models/{{ .MODEL }}.onnx.json.etag \
+             --etag-compare ./piper_models/{{ .MODEL }}.onnx.json.etag \
+             -o ./piper_models/{{ .MODEL }}.onnx.json \
+             https://huggingface.co/rhasspy/piper-voices/resolve/main/{{ .LANG }}/{{ .LOCALE }}/{{ .VOICE }}/{{ .QUALITY }}/{{ .MODEL }}.onnx.json
+
+  build:
+    desc: Build go app
+    cmd: go build -o app
+
+  watch:
+    desc: Run dev mode with watch
+    deps:
+      - setup-python
+    watch: true
+    sources:
+      - "**/*.go"
+    cmds:
+      - go run .
