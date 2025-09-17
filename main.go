@@ -90,11 +90,14 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 		n, err := ffmpegOut.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {
+				fmt.Println("Write error:", werr)
 				break
 			}
 			flusher.Flush()
+			fmt.Printf("Sent packet: %d bytes\n", n) // log each packet
 		}
 		if err == io.EOF {
+			fmt.Println("Stream finished")
 			break
 		}
 		if err != nil {
