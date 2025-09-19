@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+
+	"github.com/labstack/echo/v4"
 )
 
 const (
@@ -13,7 +15,7 @@ const (
 	GB = 1024 * MB
 )
 
-func streamTTS(w http.ResponseWriter, r *http.Request) {
+func streamTTS(c echo.Context) error {
 	text := `
 A rainbow is an optical phenomenon caused by refraction, internal reflection and dispersion of light in water droplets resulting in a continuous spectrum of light appearing in the sky. The rainbow takes the form of a multicoloured circular arc. Rainbows caused by sunlight always appear in the section of sky directly opposite the sun. Rainbows can be caused by many forms of airborne water. These include not only rain, but also mist, spray, and airborne dew.
 
@@ -37,33 +39,28 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 	// Connect Piper → FFMPEG
 	piperOut, err := cmdPiper.StdoutPipe()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, err.Error())
 	}
 	cmdFfmpeg.Stdin = piperOut
 
 	// Connect FFMPEG → HTTP response
 	ffmpegOut, err := cmdFfmpeg.StdoutPipe()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, err.Error())
 	}
 
 	// Pipe text into Piper
 	piperIn, err := cmdPiper.StdinPipe()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, err.Error())
 	}
 
 	// Start both processes
 	if err := cmdPiper.Start(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, err.Error())
 	}
 	if err := cmdFfmpeg.Start(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, err.Error())
 	}
 
 	// Feed the text asynchronously
@@ -73,15 +70,14 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 	}()
 
 	// Set streaming headers
-	w.Header().Set("Content-Type", "audio/ogg")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Access-Control-Allow-Origin", "*") // allow testing from browser
-	w.WriteHeader(http.StatusOK)
+	c.Response().Header().Set(echo.HeaderContentType, "audio/ogg")
+	c.Response().Header().Set("Cache-Control", "no-cache")
+	c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+	c.Response().WriteHeader(http.StatusOK)
 
-	flusher, ok := w.(http.Flusher)
+	flusher, ok := c.Response().Writer.(http.Flusher)
 	if !ok {
-		http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
-		return
+		return c.String(http.StatusInternalServerError, "Streaming unsupported")
 	}
 
 	// Stream audio chunks
@@ -89,12 +85,12 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 	for {
 		n, err := ffmpegOut.Read(buf)
 		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			if _, werr := c.Response().Write(buf[:n]); werr != nil {
 				fmt.Println("Write error:", werr)
 				break
 			}
 			flusher.Flush()
-			fmt.Printf("Sent packet: %d bytes\n", n) // log each packet
+			fmt.Printf("Sent packet: %d bytes\n", n)
 		}
 		if err == io.EOF {
 			fmt.Println("Stream finished")
@@ -106,17 +102,24 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 		}
 	}
 
-	// Wait for processes to finish
+	// Wait for processes
 	cmdFfmpeg.Wait()
 	cmdPiper.Wait()
+
+	return nil
 }
 
 func main() {
-	http.Handle("/", http.FileServer(http.Dir("./static")))
-	http.HandleFunc("/stream", streamTTS)
+	e := echo.New()
+
+	// Static files
+	e.Static("/", "static")
+
+	// Streaming route
+	e.GET("/stream", streamTTS)
 
 	fmt.Println("Server starting on :9999")
-	if err := http.ListenAndServe(":9999", nil); err != nil {
+	if err := e.Start(":9999"); err != nil {
 		fmt.Println("Server failed:", err)
 	}
 }
