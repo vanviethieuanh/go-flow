@@ -9,12 +9,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-const (
-	KB = 1024
-	MB = 1024 * KB
-	GB = 1024 * MB
-)
-
 func streamTTS(c echo.Context) error {
 	text := `
 A rainbow is an optical phenomenon caused by refraction, internal reflection and dispersion of light in water droplets resulting in a continuous spectrum of light appearing in the sky. The rainbow takes the form of a multicoloured circular arc. Rainbows caused by sunlight always appear in the section of sky directly opposite the sun. Rainbows can be caused by many forms of airborne water. These include not only rain, but also mist, spray, and airborne dew.
@@ -69,44 +63,18 @@ In a double rainbow, a second arc is seen outside the primary arc, and has the o
 		io.WriteString(piperIn, text)
 	}()
 
-	// Set streaming headers
-	c.Response().Header().Set(echo.HeaderContentType, "audio/ogg")
+	// Stream directly from ffmpegOut
 	c.Response().Header().Set("Cache-Control", "no-cache")
 	c.Response().Header().Set("Access-Control-Allow-Origin", "*")
-	c.Response().WriteHeader(http.StatusOK)
 
-	flusher, ok := c.Response().Writer.(http.Flusher)
-	if !ok {
-		return c.String(http.StatusInternalServerError, "Streaming unsupported")
-	}
+	// Echo will stream from the reader until EOF
+	err = c.Stream(http.StatusOK, "audio/ogg", ffmpegOut)
 
-	// Stream audio chunks
-	buf := make([]byte, 4*KB)
-	for {
-		n, err := ffmpegOut.Read(buf)
-		if n > 0 {
-			if _, werr := c.Response().Write(buf[:n]); werr != nil {
-				fmt.Println("Write error:", werr)
-				break
-			}
-			flusher.Flush()
-			fmt.Printf("Sent packet: %d bytes\n", n)
-		}
-		if err == io.EOF {
-			fmt.Println("Stream finished")
-			break
-		}
-		if err != nil {
-			fmt.Println("Stream error:", err)
-			break
-		}
-	}
-
-	// Wait for processes
+	// Wait for processes to exit
 	cmdFfmpeg.Wait()
 	cmdPiper.Wait()
 
-	return nil
+	return err
 }
 
 func main() {
